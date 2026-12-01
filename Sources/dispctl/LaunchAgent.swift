@@ -73,9 +73,19 @@ enum LaunchAgent {
         CLIError("launchctl \(command) failed (\(status)): \(output.trimmingCharacters(in: .whitespacesAndNewlines))")
     }
 
+    /// The executable the installed plist runs, if there is one.
+    static var program: String? {
+        guard let data = try? Data(contentsOf: plistURL),
+              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let arguments = plist["ProgramArguments"] as? [String]
+        else { return nil }
+        return arguments.first
+    }
+
+    /// The plist goes first: when the watchdog removes itself, booting it out stops this process.
     static func uninstall() {
-        _ = launchctl(["bootout", "\(domain)/\(label)"])
         try? FileManager.default.removeItem(at: plistURL)
+        _ = launchctl(["bootout", "\(domain)/\(label)"])
     }
 
     private static func launchctl(_ arguments: [String]) -> (Int32, String) {

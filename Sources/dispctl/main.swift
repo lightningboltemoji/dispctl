@@ -246,7 +246,7 @@ func install() throws {
         print("Watchdog restarted: \(executable)")
     }
     if URL(fileURLWithPath: executable).resolvingSymlinksInPath().path.contains("/.build/") {
-        print("Note: it runs straight from the build directory, so `swift package clean` will break it.")
+        print("Note: it runs straight from the build directory, so `swift package clean` will uninstall it.")
     }
 }
 
@@ -255,15 +255,18 @@ func uninstall() throws {
     // The watchdog re-enables lid sleep when stopped; make sure, since the setting outlives it.
     Power.setLidSleepDisabled(false)
     print("Watchdog stopped and removed.")
-    // Without the watchdog nothing can rescue a dark built-in display, so no setup keeps it off.
+    if let name = try keepBuiltinOn() { print("\(name) is back on.") }
+}
+
+/// Without the watchdog nothing can rescue a dark built-in display, so no setup keeps it off.
+/// Returns the display's name if it had to be switched back on.
+func keepBuiltinOn() throws -> String? {
     let snapshot = Snapshot()
-    if let builtin = snapshot.displays.first(where: { $0.isBuiltin }) {
-        try store.update { $0.keepOn(builtin.key) }
-        if builtin.isOff {
-            try Displays.setEnabled(builtin.id, true)
-            print("\(builtin.name) is back on.")
-        }
-    }
+    guard let builtin = snapshot.displays.first(where: { $0.isBuiltin }) else { return nil }
+    try store.update { $0.keepOn(builtin.key) }
+    guard builtin.isOff else { return nil }
+    try Displays.setEnabled(builtin.id, true)
+    return builtin.name
 }
 
 var arguments = Array(CommandLine.arguments.dropFirst())

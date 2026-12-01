@@ -100,7 +100,6 @@ Idle sleep is not affected.
 
 | Path                                                        | Contents                            |
 | ----------------------------------------------------------- | ----------------------------------- |
-| `~/.local/bin/dispctl`                                      | Binary                              |
 | `~/.config/dispctl/config.json`                             | Setups                              |
 | `~/Library/Application Support/dispctl/known-displays.json` | Display IDs (per-machine)           |
 | `~/Library/LaunchAgents/zip.tanner.dispctl.plist`           | Watchdog LaunchAgent                |

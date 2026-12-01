@@ -38,6 +38,11 @@ final class Watchdog {
     /// The file this was started from, as found through the path launchd ran (a symlink, under
     /// Homebrew), so a binary replaced by an upgrade can be noticed.
     private var startedFrom: FileID?
+    /// Uptime when that path was first found missing, while it still is.
+    private var missingSince: UInt64?
+    /// How long the path can be missing before it counts as uninstalled. An upgrade puts the new
+    /// binary in place within a second or two.
+    private static let uninstalledAfter: UInt64 = 30 * NSEC_PER_SEC
     private let timestamp: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
@@ -150,6 +155,7 @@ final class Watchdog {
 
     func check() {
         lastCheck.withLock { $0 = DispatchTime.now().uptimeNanoseconds }
+        uninstallIfDeleted()
         restartIfReplaced()
         guard Displays.sessionIsOnConsole() else {
             checksWithNothingOn = 0
@@ -233,6 +239,43 @@ final class Watchdog {
               !lidSleepDisabled, checksWithNothingOn == 0
         else { return }
         log("\(path) has been replaced; exiting to be restarted onto it")
+        exit(0)
+    }
+
+    /// The binary going missing is either an upgrade, which `restartIfReplaced` follows, or an
+    /// uninstall: `brew uninstall`, or deleting it. Homebrew runs a cask's uninstall script on
+    /// every upgrade too, so the cask leaves the watchdog alone, and this cleans up instead, doing
+    /// what `dispctl uninstall` would. Otherwise this would carry on until logout, and launchd
+    /// would keep trying to start a binary that isn't there.
+    private func uninstallIfDeleted() {
+        guard let path = Bundle.main.executablePath else { return }
+        guard FileID(path: path) == nil else {
+            if missingSince != nil { log("\(path) is back") }
+            missingSince = nil
+            return
+        }
+        let now = DispatchTime.now().uptimeNanoseconds
+        guard let since = missingSince else {
+            missingSince = now
+            log("\(path) is gone; the watchdog removes itself if it's still gone in \(Self.uninstalledAfter / NSEC_PER_SEC) s")
+            return
+        }
+        guard now - since >= Self.uninstalledAfter else { return }
+
+        setLidSleepDisabled(false)
+        // A watchdog run by hand from a deleted build isn't the installed one, so it leaves that be.
+        if let program = LaunchAgent.program, program != path {
+            log("\(path) is still gone; exiting (the installed watchdog is \(program))")
+            exit(0)
+        }
+        log("\(path) is still gone, so dispctl was uninstalled; removing the watchdog")
+        // In this process, since there's no binary left to run a `_set` child; it's exiting anyway.
+        do {
+            if let name = try keepBuiltinOn() { log("\(name) is back on") }
+        } catch {
+            log("couldn't keep the built-in display on: \(error)")
+        }
+        LaunchAgent.uninstall()
         exit(0)
     }
 
