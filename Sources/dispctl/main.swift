@@ -10,6 +10,8 @@ let usage = """
     usage: dispctl [command]
 
       list                 show the displays in the current setup (the default)
+      list --json          the same, as JSON, for scripts (fields in the README)
+      watch                that JSON as one line, then a line whenever it changes
       off <display>        switch a display off, and keep it off whenever you're in this setup
       on <display>         switch it back on in this setup
       toggle <display>     off if it's on, on if it's off
@@ -50,10 +52,22 @@ struct Snapshot {
     /// The displays in the current setup.
     var available: [Display] { displays.filter(\.isConnected) }
 
-    var setupName: String {
-        let names = available.sorted { ($0.isBuiltin ? 0 : 1, $0.name) < ($1.isBuiltin ? 0 : 1, $1.name) }.map(\.name)
-        return names.isEmpty ? "no displays" : names.joined(separator: " + ")
-    }
+    var setupName: String { Setup.name(of: displays) }
+}
+
+/// What `list --json` and `watch` print. Unlike `Snapshot`, a config.json that can't be read is
+/// reported rather than passed over.
+func currentStatus() -> Status {
+    var memory = Memory()
+    var configError: String?
+    do { memory = try store.read() } catch { configError = "\(error)" }
+    return Status(
+        displays: Displays.current(known: KnownDisplaysStore.standard.load()),
+        memory: memory,
+        watchdog: LaunchAgent.isRunning,
+        lidClosed: Displays.isLidClosed(),
+        configError: configError
+    )
 }
 
 /// A display in the current setup.
@@ -135,16 +149,19 @@ func switchOff(_ query: String, force: Bool) throws {
     let snapshot = Snapshot()
     let display = try resolve(query, in: snapshot)
 
-    if display.isBuiltin, !force, !LaunchAgent.isRunning {
+    switch Policy.refusal(toSwitchOff: display, in: snapshot.displays, off: snapshot.off,
+                          watchdogRunning: force || LaunchAgent.isRunning) {
+    case .needsWatchdog:
         throw CLIError("""
             the watchdog isn't running, so nothing would switch the built-in display back on if \
             the other displays went away. Run `dispctl install` first (or pass --force).
             """)
+    case .lastDisplayOn:
+        throw CLIError("\(display.name) is the only display left on in this setup; switching it off would leave you with no screen")
+    case nil:
+        break
     }
     let staysOn = snapshot.available.filter { $0.key != display.key && !snapshot.off.contains($0.key) }
-    guard !staysOn.isEmpty else {
-        throw CLIError("\(display.name) is the only display left on in this setup; switching it off would leave you with no screen")
-    }
 
     // Save first, then switch: the watchdog enforces what's saved, so this order can't race it.
     try store.update { $0.setOff(snapshot.off.union([display.key]), in: snapshot.displays) }
@@ -271,12 +288,21 @@ func keepBuiltinOn() throws -> String? {
 
 var arguments = Array(CommandLine.arguments.dropFirst())
 let force = arguments.contains("--force")
-arguments.removeAll { $0 == "--force" }
+let json = arguments.contains("--json")
+arguments.removeAll { $0 == "--force" || $0 == "--json" }
 
 do {
     switch (arguments.first, arguments.count) {
     case (nil, _), ("list", 1), ("ls", 1), ("status", 1):
-        list()
+        if json {
+            FileHandle.standardOutput.write(try currentStatus().json(pretty: true) + Data("\n".utf8))
+        } else {
+            list()
+        }
+    case _ where json:
+        FileHandle.standardError.write(Data("dispctl: --json only goes with list\n".utf8))
+        exit(2)
+    case ("watch", 1): MainActor.assumeIsolated { Watch().run() }
     case ("off", 2): try switchOff(arguments[1], force: force)
     case ("on", 2): try switchOn(arguments[1])
     case ("toggle", 2): try toggle(arguments[1], force: force)

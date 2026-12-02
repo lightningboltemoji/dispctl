@@ -12,7 +12,27 @@ public struct Action: Equatable, Sendable, CustomStringConvertible {
     }
 }
 
+/// Why a display can't be switched off.
+public enum Refusal: Equatable, Sendable {
+    /// The built-in display, with no watchdog to switch it back on if the other displays go away.
+    case needsWatchdog
+    /// Nothing else in the setup would be left on.
+    case lastDisplayOn
+}
+
 public enum Policy {
+    /// Why `dispctl off` won't switch `display` off, or nil if it will. `off` is what the current
+    /// setup keeps off; pass `watchdogRunning: true` under `--force`, which skips that check.
+    public static func refusal(
+        toSwitchOff display: Display, in displays: [Display], off: Set<DisplayKey>, watchdogRunning: Bool
+    ) -> Refusal? {
+        if display.isBuiltin, !watchdogRunning { return .needsWatchdog }
+        // What's left on afterwards: the rest of the setup that isn't kept off, on now or not, since
+        // switching one off switches those on first.
+        let staysOn = displays.filter { $0.isConnected && $0.key != display.key && !off.contains($0.key) }
+        return staysOn.isEmpty ? .lastDisplayOn : nil
+    }
+
     /// `off` is what the current setup (`Setup(of: displays)`) keeps off: empty for a setup that
     /// isn't remembered. Rules, in priority order:
     /// 1. At least one display must be on. If none is, switch displays back on, escalating with

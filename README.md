@@ -29,6 +29,8 @@ dispctl reset            # reset every setup to all on, re-enable lid sleep
 dispctl check            # show what the watchdog sees and would change
 dispctl install          # install and start the watchdog
 dispctl uninstall        # remove the watchdog, switch the built-in display back on
+dispctl list --json      # the current setup as JSON
+dispctl watch            # that JSON as a line, then another whenever it changes
 ```
 
 `<display>` is `internal`, `external`, an ID from `dispctl`, or part of the display's name.
@@ -41,6 +43,49 @@ return to that setup. A setup with no saved state has every display on.
 
 For example, external displays A and B with the lid closed are setup {A, B}. Opening the lid
 switches to setup {A, B, built-in}.
+
+### Scripts and status bars
+
+`dispctl list --json` prints the current setup. `dispctl watch` prints the same thing as one line
+of JSON, then another line each time a display changes, a setup is saved, or the watchdog starts
+or stops. Each line is complete, and every key is always present, with `null` when it has no
+value. It exits when its reader closes the pipe. It never switches anything itself.
+
+```json
+{
+  "config-error" : null,
+  "displays" : [
+    { "builtin" : true, "id" : 1, "kept-off" : false, "key" : "3f9c0e1a52b7", "locked" : false,
+      "main" : false, "name" : "Built-in Display", "on" : true, "state" : "on" },
+    { "builtin" : false, "id" : 2, "kept-off" : false, "key" : "a41d6c08e9f2", "locked" : false,
+      "main" : true, "name" : "Studio Display XDR", "on" : true, "state" : "on" }
+  ],
+  "lid-closed" : false,
+  "setup" : "Built-in Display + Studio Display XDR",
+  "switchable" : true,
+  "watchdog" : true
+}
+```
+
+- `displays` lists the current setup, built-in first, then by name.
+- `id` is what `on`, `off` and `toggle` take. It identifies the display only for now: it can change
+  when the display is replugged or the Mac restarts. `key` is stable, as in the config file.
+- `on` is whether the display is switched on right now, and `state` says the same as `"on"` or
+  `"off"`. `kept-off` is whether this setup keeps it off. Both are true for the moment before the
+  watchdog switches it off, or for as long as it's the only display on.
+- `locked` is true when `dispctl toggle` would refuse it: switching it off would leave no display
+  on, or it's the built-in display and the watchdog isn't running.
+- `switchable` is true when the setup has more than one display.
+- `config-error` says why the config file can't be read, while it can't.
+
+For example, as a [bario](https://github.com/lightningboltemoji/bario) source that writes each
+line into bario's state store:
+
+```kdl
+source "dispctl" module="exec" interval="watch" max-backoff="5s" {
+  command "dispctl" "watch"
+}
+```
 
 ## Configuration
 

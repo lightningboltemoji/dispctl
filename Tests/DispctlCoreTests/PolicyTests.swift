@@ -210,3 +210,82 @@ private func summary(_ actions: [Action]) -> [String] {
         #expect(store.load().setups.isEmpty)
     }
 }
+
+@Suite struct RefusalTests {
+    @Test func theLastDisplayOnStaysOn() {
+        #expect(Policy.refusal(toSwitchOff: studio(), in: [studio(), laptop(lidOpen: false)], off: [],
+                               watchdogRunning: true) == .lastDisplayOn)
+        // The other display is kept off, so it wouldn't come on to take over.
+        #expect(Policy.refusal(toSwitchOff: studio(), in: [studio(), laptop(on: false)], off: [laptopKey],
+                               watchdogRunning: true) == .lastDisplayOn)
+    }
+
+    @Test func anotherDisplayThatWouldComeOnIsEnough() {
+        // Off right now, but not kept off: switching the studio off switches it on first.
+        #expect(Policy.refusal(toSwitchOff: studio(), in: [studio(), other(on: false)], off: [],
+                               watchdogRunning: false) == nil)
+    }
+
+    @Test func theBuiltinNeedsTheWatchdog() {
+        #expect(Policy.refusal(toSwitchOff: laptop(), in: [studio(), laptop()], off: [],
+                               watchdogRunning: false) == .needsWatchdog)
+        #expect(Policy.refusal(toSwitchOff: laptop(), in: [studio(), laptop()], off: [],
+                               watchdogRunning: true) == nil)
+    }
+}
+
+@Suite struct StatusTests {
+    private func status(_ displays: [Display], off: Set<DisplayKey> = [], watchdog: Bool = true,
+                        configError: String? = nil) -> Status {
+        var memory = Memory()
+        memory.setOff(off, in: displays)
+        return Status(displays: displays, memory: memory, watchdog: watchdog, lidClosed: false,
+                      configError: configError)
+    }
+
+    @Test func listsTheSetupBuiltinFirst() {
+        let status = status([other(), studio(connected: false), laptop()])
+        #expect(status.displays.map(\.id) == [1, 3])
+        #expect(status.setup == "Built-in Display + Other")
+        #expect(status.switchable)
+        #expect(!self.status([studio(), laptop(lidOpen: false)]).switchable)
+    }
+
+    @Test func describesEachDisplay() {
+        let status = status([studio(on: false), laptop()], off: [studioKey])
+        let studio = status.displays[1]
+        #expect(studio.key == studioKey.hashed)
+        #expect(!studio.on && studio.state == "off" && studio.keptOff && !studio.locked)
+        let laptop = status.displays[0]
+        #expect(laptop.builtin && laptop.on && laptop.state == "on" && !laptop.keptOff)
+        // The studio is kept off, so the built-in display is the last one on.
+        #expect(laptop.locked)
+    }
+
+    @Test func lockedIsWhatToggleWouldRefuse() {
+        #expect(status([studio(), laptop()], watchdog: true).displays.map(\.locked) == [false, false])
+        #expect(status([studio(), laptop()], watchdog: false).displays.map(\.locked) == [true, false])
+        // On but kept off, while the watchdog switches the laptop on and it off: toggle switches
+        // it on in this setup, which always works.
+        #expect(status([studio(), laptop(on: false)], off: [studioKey]).displays.map(\.locked) == [false, false])
+        // The only display in the setup.
+        #expect(status([studio(), laptop(lidOpen: false)]).displays.map(\.locked) == [true])
+    }
+
+    @Test func writesEveryKeyNullIncluded() throws {
+        let json = try JSONSerialization.jsonObject(with: status([studio(), laptop()]).json()) as! [String: Any]
+        #expect(Set(json.keys) == ["setup", "watchdog", "lid-closed", "switchable", "config-error", "displays"])
+        #expect(json["config-error"] is NSNull)
+        let display = (json["displays"] as! [[String: Any]])[0]
+        #expect(Set(display.keys) == ["id", "key", "name", "builtin", "main", "on", "state", "kept-off", "locked"])
+
+        let broken = try JSONSerialization.jsonObject(with: status([studio()], configError: "bad").json()) as! [String: Any]
+        #expect(broken["config-error"] as? String == "bad")
+    }
+
+    @Test func oneLineUnlessPretty() throws {
+        let status = status([studio(), laptop()])
+        #expect(!String(decoding: try status.json(), as: UTF8.self).contains("\n"))
+        #expect(String(decoding: try status.json(pretty: true), as: UTF8.self).contains("\n"))
+    }
+}

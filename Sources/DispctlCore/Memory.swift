@@ -13,6 +13,18 @@ public struct Setup: Hashable, Sendable, CustomStringConvertible {
         keys = Set(displays.filter(\.isConnected).map(\.key))
     }
 
+    /// The displays in the setup, built-in first, then by name.
+    public static func ordered(_ displays: [Display]) -> [Display] {
+        displays.filter(\.isConnected)
+            .sorted { ($0.isBuiltin ? 0 : 1, $0.name, $0.id) < ($1.isBuiltin ? 0 : 1, $1.name, $1.id) }
+    }
+
+    /// "Built-in Display + Studio Display XDR", or "no displays".
+    public static func name(of displays: [Display]) -> String {
+        let names = ordered(displays).map(\.name)
+        return names.isEmpty ? "no displays" : names.joined(separator: " + ")
+    }
+
     public var description: String {
         keys.map(\.description).sorted().joined(separator: " + ")
     }
