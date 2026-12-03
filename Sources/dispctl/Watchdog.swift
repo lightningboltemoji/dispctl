@@ -362,13 +362,17 @@ final class Watchdog {
         process.arguments = ["_set", String(id), enabled ? "on" : "off"]
         let errors = Pipe()
         process.standardError = errors
+        defer { try? errors.fileHandleForReading.close() }
         try process.run()
         let deadline = Date().addingTimeInterval(10)
         while process.isRunning, Date() < deadline { usleep(20_000) }
         if process.isRunning {
             process.terminate()
+            process.waitUntilExit()
             throw CLIError("dispctl _set timed out")
         }
+        // Even after it has exited: until then Foundation holds on to the pipe, leaking a descriptor.
+        process.waitUntilExit()
         guard process.terminationStatus == 0 else {
             let output = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
             throw CLIError(output.trimmingCharacters(in: .whitespacesAndNewlines))

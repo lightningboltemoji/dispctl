@@ -42,8 +42,9 @@ public enum Displays {
                 model: CGDisplayModelNumber(id),
                 serial: CGDisplaySerialNumber(id)
             )
-            // A display in display sleep reports itself inactive, but it's still switched on.
-            let isActive = CGDisplayIsActive(id) != 0 || CGDisplayIsAsleep(id) != 0
+            // A display in display sleep reports itself inactive, but it's still switched on. A
+            // switched-off display can report itself asleep too, but it's offline.
+            let isActive = CGDisplayIsActive(id) != 0 || (CGDisplayIsAsleep(id) != 0 && CGDisplayIsOnline(id) != 0)
             // Empty slots WindowServer keeps around, the "no display" placeholder, and IDs that went
             // stale between listing and querying.
             if key.vendor == 0, key.model == 0, !isActive { continue }
